@@ -16,6 +16,16 @@ TIPOS_EVENTOS = [
 ]
 
 
+PAGINAS_POR_TIPO = {
+    "game_page_view": "game-detail",
+    "trailer_play": "game-detail",
+    "wishlist_added": "game-detail",
+    "edition_compared": "editions",
+    "preorder_checkout_started": "checkout",
+    "preorder_completed": "checkout",
+}
+
+
 def criar_evento(
     tipo_evento="game_page_view",
     usuario_id="user_exemplo_01",
@@ -32,6 +42,7 @@ def criar_evento(
         "user_id": usuario_id,
         "session_id": sessao_id,
         "campaign_id": "campanha_sintetica_01",
+        "page": PAGINAS_POR_TIPO[tipo_evento],
         "source": "synthetic-generator",
     }
     return evento
