@@ -50,3 +50,9 @@ Todos os eventos são sintéticos e serializados inicialmente como JSON.
 A associação indica onde a ação sintética ocorreu; não cria uma sequência causal de navegação. O gerador ainda pode produzir uma conclusão de compra sem um checkout anterior na mesma sessão.
 
 O consumer `campaign-metrics` agrupa eventos antigos sem `page` como `pagina_nao_informada`. A ausência do campo não permite inferir a página a partir do tipo. Se informado, `page` deve ser um texto não vazio; `null` não é equivalente a um campo ausente.
+
+## Identidade e atividade da sessao
+
+Cada `session_id` deve pertencer a um unico `user_id`. O consumer `active-users` rejeita uma associacao conflitante, desfaz o lote e nao confirma seus offsets. O gerador atual mantem uma associacao fixa entre sessao e usuario; eventos sintéticos de teste tambem podem representar varias sessoes do mesmo usuario.
+
+O estado de atividade usa o maior `occurred_at` recebido por sessao, sem arredondamento para minutos. Repetir ou receber um evento mais antigo nao recua esse horario. O group de atividade nao usa a tabela de identificadores de `campaign-metrics`: atualizar o maximo ja e idempotente para esse efeito.
