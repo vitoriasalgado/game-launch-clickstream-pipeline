@@ -223,7 +223,7 @@ O arquivo SQL não é executado automaticamente pelo Compose. Volumes existentes
 .venv/bin/python -m src.consumers.campaign_metrics.consumir_eventos
 ```
 
-`CAMPAIGN_METRICS_BATCH_SIZE` e `CAMPAIGN_METRICS_BATCH_SECONDS` têm defaults 100 e 1. São limites de formação do lote, não garantias de throughput ou latência. Após tratar um lote, o terminal informa quantas mensagens ele continha e quantos eventos novos foram contabilizados. Ctrl+C fecha o consumer; o lote ainda não gravado fica disponível para releitura.
+`CAMPAIGN_METRICS_BATCH_SIZE` e `CAMPAIGN_METRICS_BATCH_SECONDS` têm defaults 100 e 1. São limites de formação do lote, não garantias de throughput ou latência. Ctrl+C fecha o consumer; o lote ainda não gravado fica disponível para releitura.
 
 Uma repetição de `event_id` não incrementa novamente o agregado. Eventos antigos sem `page` entram em `pagina_nao_informada`. Erros de contrato ou persistência interrompem o processo sem avançar sobre o evento problemático. As consultas de conferência estão em `sql/consultar_metricas.sql`, e os testes e resultados em [Validação de campaign-metrics](docs/experiments/validacao-campaign-metrics.md).
 
@@ -242,6 +242,16 @@ Em outro terminal, com as variáveis de conexão do PostgreSQL, consulte as sess
 ```
 
 A consulta usa a última atividade registrada por sessão no horário do evento. Duas sessões recentes do mesmo usuário contam como duas sessões e um usuário. Os resultados dependem dos eventos já consumidos. Veja o procedimento e os resultados em [Validação de active-users](docs/experiments/validacao-active-users.md).
+
+## Acompanhar o pipeline durante uma carga
+
+Com Kafka, PostgreSQL e os dois consumers em execução, rode o gerador conforme a seção de perfis de carga. O resumo do producer mostra a taxa alvo e a taxa de entrega confirmada ao Kafka, em eventos/s.
+
+Cada processo de consumo emite um resumo JSON aproximadamente a cada cinco segundos. `mensagens_por_s` usa a quantidade de mensagens de lotes cujos offsets foram confirmados por completo, dividida pela duração efetiva do intervalo. O resumo inclui a média e o máximo, em milissegundos, da idade do evento na leitura e do tempo entre sua criação e a confirmação da gravação no PostgreSQL. Sem amostras válidas, os campos de latência retornam `null`. Eventos com `occurred_at` posterior ao horário de leitura são contados em `horarios_futuros`. Aguarde a próxima emissão após a carga para capturar o último intervalo completo.
+
+Abra o Kafka UI em `localhost:8081` e selecione **Consumers**. Abra `campaign-metrics` e `active-users` para acompanhar o lag e os offsets por partição. Durante a carga, execute `docker stats` em outro terminal para observar CPU e memória dos containers. Ctrl+C fecha a visualização.
+
+O [registro do Marco 7](docs/experiments/validacao-observabilidade.md) descreve o ensaio, os pontos de medição e suas limitações.
 
 ## Verificações locais
 

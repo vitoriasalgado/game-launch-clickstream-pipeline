@@ -57,3 +57,11 @@ A persistencia usa `GREATEST` para manter a atividade maxima. Uma repeticao ou u
 O consumer segue o padrao existente de lotes: 100 mensagens ou um segundo, configuraveis por `ACTIVE_USERS_BATCH_SIZE` e `ACTIVE_USERS_BATCH_SECONDS`. Confirma offsets explicitos por partition somente depois do commit SQL. Falhas interrompem o consumo; revogacao, perda de partitions e Ctrl+C descartam o lote ainda nao gravado para permitir releitura. A validacao de contrato foi extraida para `src/common/eventos.py` e e usada pelos dois consumers. Os loops mantem o padrao existente, sem criar um framework generico de consumo.
 
 O estado mais recente atende a atividade atual, nao reconstroi snapshots historicos. Horarios futuros nao entram na faixa consultada, mas, se recebidos, podem manter um maximo futuro ate o relogio alcanca-lo. Nao ha correcao automatica de relogio ou limpeza das sessoes antigas; o crescimento da tabela e uma limitacao para os experimentos posteriores.
+
+## Observabilidade dos consumers
+
+Cada processo registra em JSON a taxa de mensagens com offsets confirmados. O intervalo é de aproximadamente cinco segundos e o cálculo usa a duração efetiva, medida com relógio monotônico. Um intervalo que ainda não terminou no momento do desligamento não gera resumo. Se o Kafka devolver um erro em alguma partição, o consumer interrompe a execução e o lote inteiro fica fora da métrica, mesmo que offsets de outras partições tenham avançado.
+
+A latência usa dois pontos. A primeira amostra compara o `occurred_at` com o relógio UTC na leitura. A segunda inclui o tempo monotônico até o término da transação SQL. Média e máximo usam somente horários válidos de mensagens cujo offset foi confirmado. Horários futuros ficam em um contador à parte.
+
+O Kafka UI exibe lag por grupo e partição. O `docker stats` fornece CPU e memória dos containers durante a carga. O procedimento e as evidências estão no [registro do Marco 7](experiments/validacao-observabilidade.md).
