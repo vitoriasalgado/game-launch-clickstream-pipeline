@@ -100,7 +100,7 @@ Execute o programa de publicação:
 python src/producer/publish_example.py
 ```
 
-Cada execução gera um evento sintético `game_page_view` com novo UUID e horário UTC, converte os dados para JSON e publica uma mensagem no primeiro tópico de `config/topics.yaml`. A chave Kafka recebe o mesmo valor do campo `session_id`: `session_exemplo_01` neste exemplo. O contrato está em [docs/event-contract.md](docs/event-contract.md).
+Cada execução gera um evento sintético `game_page_view` com novo UUID e horário UTC, converte os dados para JSON e publica uma mensagem no primeiro tópico de `config/topics.yaml`. A chave Kafka recebe o mesmo valor do campo `session_id`: `session_exemplo_01` neste exemplo. O campo `page` segue o mapeamento fixo por tipo de evento definido em `criar_evento`, compartilhado com o gerador de carga. O contrato e o mapeamento estão em [docs/event-contract.md](docs/event-contract.md).
 
 O programa mostra `Evento entregue ao Kafka.` quando o callback recebe a confirmação de sucesso. Depois, exibe a quantidade de mensagens ainda pendentes ao terminar a espera de até dez segundos. O valor `0` significa que não restaram mensagens pendentes; sozinho, ele não confirma sucesso, pois uma falha de entrega também pode concluir a operação. Confira a resposta do callback.
 
@@ -178,6 +178,55 @@ A taxa alvo é apresentada separadamente das taxas observadas. Falhas, pendênci
 
 O sorteio modela intensidade e mistura de eventos, não um funil de navegação causal: ele não exige que uma sessão passe por checkout antes de um evento de conclusão. Essa é uma simplificação explícita do experimento sintético de capacidade.
 
+## Executar as métricas de campanha
+
+O group `campaign-metrics` conta eventos por minuto UTC de `occurred_at`, campanha, página e tipo. Ele lê o tópico completo independentemente de `minimal-consumer`, grava os resultados no PostgreSQL e confirma offsets depois da transação. O processamento fecha lotes por quantidade ou prazo; não há gravação por evento fora da transação do lote.
+
+Com a configuração local já ajustada pela autora, inicie o PostgreSQL. O Compose publica a porta 5432 somente em `127.0.0.1` e preserva o volume existente:
+
+```bash
+docker compose up -d postgres
+```
+
+Instale as dependências desta versão no ambiente virtual, incluindo Psycopg:
+
+```bash
+.venv/bin/python -m pip install ".[dev]"
+```
+
+No terminal que executará os comandos Python, defina `KAFKA_BOOTSTRAP_SERVERS`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` com os valores do seu ambiente. `.env.example` documenta as chaves e contém somente exemplos. Os programas Python não carregam `.env` automaticamente. Não publique os valores da senha.
+
+Aplique as duas tabelas antes de iniciar o consumer. O comando abaixo lê o SQL versionado e executa sua criação em uma transação, sem remover tabelas ou dados. Ele não migra definições de tabelas já existentes:
+
+```bash
+.venv/bin/python - <<'PY'
+import os
+from pathlib import Path
+
+import psycopg
+
+with psycopg.connect(
+    host=os.environ["POSTGRES_HOST"],
+    port=int(os.environ["POSTGRES_PORT"]),
+    dbname=os.environ["POSTGRES_DB"],
+    user=os.environ["POSTGRES_USER"],
+    password=os.environ["POSTGRES_PASSWORD"],
+) as conexao:
+    conexao.execute(Path("sql/init/001_schema.sql").read_text())
+print("Esquema de metricas conferido.")
+PY
+```
+
+O arquivo SQL não é executado automaticamente pelo Compose. Volumes existentes não precisam ser recriados. Com Kafka, tópico e tabelas disponíveis, inicie o consumer:
+
+```bash
+.venv/bin/python -m src.consumers.campaign_metrics.consumir_eventos
+```
+
+`CAMPAIGN_METRICS_BATCH_SIZE` e `CAMPAIGN_METRICS_BATCH_SECONDS` têm defaults 100 e 1. São limites de formação do lote, não garantias de throughput ou latência. Após tratar um lote, o terminal informa quantas mensagens ele continha e quantos eventos novos foram contabilizados. Ctrl+C fecha o consumer; o lote ainda não gravado fica disponível para releitura.
+
+Uma repetição de `event_id` não incrementa novamente o agregado. Eventos antigos sem `page` entram em `pagina_nao_informada`. Erros de contrato ou persistência interrompem o processo sem avançar sobre o evento problemático. As consultas de conferência estão em `sql/consultar_metricas.sql`, e os testes e resultados em [Validação de campaign-metrics](docs/experiments/validacao-campaign-metrics.md).
+
 ## Verificações locais
 
 Com o ambiente virtual ativo, os comandos abaixo verificam problemas no código, conferem a formatação e executam os testes, respectivamente:
@@ -201,8 +250,25 @@ Nomes de funções e métodos das bibliotecas, campos do contrato de evento e ch
 ## Próximas etapas
 
 1. Executar os perfis do gerador no ambiente local e registrar taxas efetivas e limitações.
-2. Concluir as verificações do consumo mínimo e implementar os groups `campaign-metrics` e `active-users`.
+2. Revisar e integrar a entrega de `campaign-metrics`; depois implementar `active-users`.
 3. Medir throughput, consumer lag, latência e recursos locais.
 4. Executar e documentar experimentos de formação e recuperação de backlog.
 
 Consulte [o PRD](docs/prd.md), [a arquitetura](docs/architecture.md), [o contrato de eventos](docs/event-contract.md) e [o roadmap](docs/roadmap.md).
+
+
+### Testes de integração
+
+A execução padrão de pytest pula os testes de banco se `TEST_POSTGRES_DSN` não estiver definido. Use um PostgreSQL reservado para testes: cada caso cria e remove somente um schema exclusivo. Com a variável configurada no terminal, execute a persistência real:
+
+```bash
+.venv/bin/python -m pytest tests/integration/test_persistencia_campaign_metrics.py -v
+```
+
+A validação conjunta também exige `TEST_KAFKA_BOOTSTRAP_SERVERS`. Ela publica seis eventos sintéticos em `game-clickstream-events`, um em cada partition, e deixa esses eventos sujeitos à retenção normal do tópico. Usa offsets iniciais em um group novo e exclusivo; não redefine offsets dos grupos da aplicação. Evite outras publicações durante essa rodada. O group de teste e o schema SQL são removidos ao final:
+
+```bash
+.venv/bin/python -m pytest tests/integration/test_campaign_metrics_kafka.py -v -s
+```
+
+O workflow existente executa a suíte padrão; sem essas variáveis e serviços, os testes de integração ficam explicitamente pulados. A execução local de integração não comprova sua execução no CI.

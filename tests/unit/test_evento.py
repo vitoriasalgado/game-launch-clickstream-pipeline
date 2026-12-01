@@ -61,3 +61,20 @@ def test_usuario_sessao():
     evento = criar_evento(usuario_id="usuario_teste", sessao_id="sessao_teste")
     assert evento["user_id"] == "usuario_teste"
     assert evento["session_id"] == "sessao_teste"
+
+
+@pytest.mark.parametrize(
+    ("tipo", "pagina"),
+    [
+        ("game_page_view", "game-detail"),
+        ("trailer_play", "game-detail"),
+        ("wishlist_added", "game-detail"),
+        ("edition_compared", "editions"),
+        ("preorder_checkout_started", "checkout"),
+        ("preorder_completed", "checkout"),
+    ],
+)
+def test_pagina_corresponde_ao_tipo(tipo, pagina):
+    evento = criar_evento(tipo)
+
+    assert evento["page"] == pagina
