@@ -196,7 +196,7 @@ Instale as dependências desta versão no ambiente virtual, incluindo Psycopg:
 
 No terminal que executará os comandos Python, defina `KAFKA_BOOTSTRAP_SERVERS`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` com os valores do seu ambiente. `.env.example` documenta as chaves e contém somente exemplos. Os programas Python não carregam `.env` automaticamente. Não publique os valores da senha.
 
-Aplique as duas tabelas antes de iniciar o consumer. O comando abaixo lê o SQL versionado e executa sua criação em uma transação, sem remover tabelas ou dados. Ele não migra definições de tabelas já existentes:
+Aplique o esquema antes de iniciar os consumers. O comando abaixo lê o SQL versionado e executa sua criação em uma transação, sem remover tabelas ou dados. Ele não migra definições de tabelas já existentes:
 
 ```bash
 .venv/bin/python - <<'PY'
@@ -213,7 +213,7 @@ with psycopg.connect(
     password=os.environ["POSTGRES_PASSWORD"],
 ) as conexao:
     conexao.execute(Path("sql/init/001_schema.sql").read_text())
-print("Esquema de metricas conferido.")
+print("Esquema do pipeline conferido.")
 PY
 ```
 
@@ -226,6 +226,22 @@ O arquivo SQL não é executado automaticamente pelo Compose. Volumes existentes
 `CAMPAIGN_METRICS_BATCH_SIZE` e `CAMPAIGN_METRICS_BATCH_SECONDS` têm defaults 100 e 1. São limites de formação do lote, não garantias de throughput ou latência. Após tratar um lote, o terminal informa quantas mensagens ele continha e quantos eventos novos foram contabilizados. Ctrl+C fecha o consumer; o lote ainda não gravado fica disponível para releitura.
 
 Uma repetição de `event_id` não incrementa novamente o agregado. Eventos antigos sem `page` entram em `pagina_nao_informada`. Erros de contrato ou persistência interrompem o processo sem avançar sobre o evento problemático. As consultas de conferência estão em `sql/consultar_metricas.sql`, e os testes e resultados em [Validação de campaign-metrics](docs/experiments/validacao-campaign-metrics.md).
+
+## Consultar sessões e usuários ativos
+
+Com o mesmo tópico, esquema e variáveis de conexão da seção anterior, inicie o group de atividade:
+
+```bash
+.venv/bin/python -m src.consumers.active_users.consumir_eventos
+```
+
+Em outro terminal, com as variáveis de conexão do PostgreSQL, consulte as sessões e os usuários distintos ativos nos últimos cinco minutos. Use `--janela-minutos 10` para consultar uma janela de dez minutos.
+
+```bash
+.venv/bin/python -m src.consumers.active_users.consultar_atividade
+```
+
+A consulta usa a última atividade registrada por sessão no horário do evento. Duas sessões recentes do mesmo usuário contam como duas sessões e um usuário. Os resultados dependem dos eventos já consumidos. Veja o procedimento e os resultados em [Validação de active-users](docs/experiments/validacao-active-users.md).
 
 ## Verificações locais
 
@@ -250,9 +266,8 @@ Nomes de funções e métodos das bibliotecas, campos do contrato de evento e ch
 ## Próximas etapas
 
 1. Executar os perfis do gerador no ambiente local e registrar taxas efetivas e limitações.
-2. Revisar e integrar a entrega de `campaign-metrics`; depois implementar `active-users`.
-3. Medir throughput, consumer lag, latência e recursos locais.
-4. Executar e documentar experimentos de formação e recuperação de backlog.
+2. Medir throughput, consumer lag, latência e recursos locais.
+3. Executar e documentar experimentos de formação e recuperação de backlog.
 
 Consulte [o PRD](docs/prd.md), [a arquitetura](docs/architecture.md), [o contrato de eventos](docs/event-contract.md) e [o roadmap](docs/roadmap.md).
 

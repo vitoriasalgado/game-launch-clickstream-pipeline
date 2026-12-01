@@ -42,4 +42,18 @@ O group `campaign-metrics` lê o tópico independentemente do consumer mínimo e
 
 Erros de contrato, leitura, SQL ou commit Kafka interrompem o consumer, preservando o reprocessamento dos eventos sem confirmação. Ctrl+C descarta o lote ainda não gravado; ao reiniciar, as mensagens podem ser relidas. Os callbacks de revogação ou perda de partitions também descartam o lote pendente para não confirmar posições de uma atribuição antiga. Não há retentativa infinita ou descarte silencioso de eventos inválidos. Uma mensagem inválida pode bloquear o avanço até a causa ser tratada.
 
-A validação com Kafka e PostgreSQL reais usa um group de teste exclusivo e schemas SQL descartáveis. A falha entre os commits é injetada na chamada Kafka, mantendo reais a leitura e a gravação no banco. O procedimento e as limitações estão em [Validação da persistência de campanha](experiments/validacao-campaign-metrics.md). `active-users` permanece uma entrega posterior.
+A validação com Kafka e PostgreSQL reais usa um group de teste exclusivo e schemas SQL descartáveis. A falha entre os commits é injetada na chamada Kafka, mantendo reais a leitura e a gravação no banco. O procedimento e as limitações estão em [Validação da persistência de campanha](experiments/validacao-campaign-metrics.md). `active-users` e descrito abaixo.
+
+## Atividade por sessao e usuario
+
+O group `active-users` le o mesmo topico com offsets independentes de `campaign-metrics`. Uma unica tabela `sessoes_ativas` armazena `session_id` como chave primaria, `user_id` e `ultima_atividade`. A tabela guarda o estado mais recente, inclusive sessoes que ja expiraram; o nome nao significa que todas as suas linhas estao ativas na consulta.
+
+Foi escolhido acompanhar sessoes e obter usuarios por `COUNT(DISTINCT user_id)`, em vez de manter duas tabelas de estado. Assim, duas sessoes recentes de uma pessoa contam como duas sessoes e um usuario, sem sincronizar uma segunda copia da atividade.
+
+O horario e o do evento (`occurred_at`), e nao o momento do processamento. Isso evita tornar atual uma navegacao antiga ao recuperar backlog. A janela padrao aprovada e de cinco minutos e pode ser alterada na consulta. A faixa inclui seus dois limites: inicio da janela e instante consultado.
+
+A persistencia usa `GREATEST` para manter a atividade maxima. Uma repeticao ou um evento atrasado preserva o estado, sem uma tabela adicional de deduplicacao. O UPSERT so atualiza se o usuario coincide; uma divergencia gera erro e rollback de todo o lote, inclusive das linhas anteriores. As sessoes sao ordenadas antes da gravacao para manter uma ordem consistente de locks.
+
+O consumer segue o padrao existente de lotes: 100 mensagens ou um segundo, configuraveis por `ACTIVE_USERS_BATCH_SIZE` e `ACTIVE_USERS_BATCH_SECONDS`. Confirma offsets explicitos por partition somente depois do commit SQL. Falhas interrompem o consumo; revogacao, perda de partitions e Ctrl+C descartam o lote ainda nao gravado para permitir releitura. A validacao de contrato foi extraida para `src/common/eventos.py` e e usada pelos dois consumers. Os loops mantem o padrao existente, sem criar um framework generico de consumo.
+
+O estado mais recente atende a atividade atual, nao reconstroi snapshots historicos. Horarios futuros nao entram na faixa consultada, mas, se recebidos, podem manter um maximo futuro ate o relogio alcanca-lo. Nao ha correcao automatica de relogio ou limpeza das sessoes antigas; o crescimento da tabela e uma limitacao para os experimentos posteriores.

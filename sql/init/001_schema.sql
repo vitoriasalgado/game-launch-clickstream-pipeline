@@ -10,3 +10,9 @@ CREATE TABLE IF NOT EXISTS metricas_campanha (
     quantidade BIGINT NOT NULL CHECK (quantidade > 0),
     PRIMARY KEY (inicio_janela, campaign_id, page, event_type)
 );
+
+CREATE TABLE IF NOT EXISTS sessoes_ativas (
+    session_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    ultima_atividade TIMESTAMPTZ NOT NULL
+);
