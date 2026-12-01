@@ -45,6 +45,7 @@ def test_prepara_dimensoes_do_evento():
     preparado = preparar_evento(json.dumps(evento).encode())
     assert preparado == {
         "event_id": evento["event_id"],
+        "occurred_at": datetime(2026, 11, 19, 12, 3, 47, 123456, tzinfo=UTC),
         "inicio_janela": datetime(2026, 11, 19, 12, 3, tzinfo=UTC),
         "campaign_id": evento["campaign_id"],
         "page": "editions",

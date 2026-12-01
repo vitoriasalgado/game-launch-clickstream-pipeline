@@ -1,22 +1,28 @@
+import json
 import math
 import os
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 import yaml
 from confluent_kafka import Consumer, KafkaException, TopicPartition
 
+from src.common.metricas_consumo import JanelaConsumo, medir_latencias_ms
 from src.consumers.campaign_metrics.agregacao import preparar_evento
 from src.consumers.campaign_metrics.persistencia import gravar_lote
+
+GRUPO = "campaign-metrics"
 
 
 def gravar_e_confirmar_lote(
     consumer: Consumer, conexao: psycopg.Connection, lote: list[tuple]
-) -> None:
-    novos = gravar_lote(conexao, [evento for _, evento in lote])
+) -> float:
+    gravar_lote(conexao, [evento for _, evento, _, _ in lote])
+    gravacao_s = time.monotonic()
     proximos = {}
-    for mensagem, _ in lote:
+    for mensagem, _, _, _ in lote:
         chave = (mensagem.topic(), mensagem.partition())
         proximos[chave] = max(proximos.get(chave, 0), mensagem.offset() + 1)
     offsets = [
@@ -27,7 +33,7 @@ def gravar_e_confirmar_lote(
     for particao in resultados:
         if particao.error is not None:
             raise KafkaException(particao.error)
-    print(f"Lote tratado: {len(lote)} mensagens; {novos} eventos novos.")
+    return gravacao_s
 
 
 def executar_consumo(
@@ -39,6 +45,18 @@ def executar_consumo(
 ) -> None:
     lote = []
     prazo = None
+    metricas = JanelaConsumo(time.monotonic())
+
+    def concluir_lote():
+        gravacao_s = gravar_e_confirmar_lote(consumer, conexao, lote)
+        metricas.registrar(
+            [
+                medir_latencias_ms(
+                    evento["occurred_at"], lido_em, leitura_s, gravacao_s
+                )
+                for _, evento, lido_em, leitura_s in lote
+            ]
+        )
 
     def descartar_lote(_consumer, _particoes):
         nonlocal prazo
@@ -53,8 +71,14 @@ def executar_consumo(
             [nome_topico], on_revoke=descartar_lote, on_lost=descartar_lote
         )
         while True:
+            resumo = metricas.resumir(time.monotonic())
+            if resumo is not None:
+                print(
+                    json.dumps({"metrica": "consumo", "grupo": GRUPO, **resumo}),
+                    flush=True,
+                )
             if lote and prazo is not None and time.monotonic() >= prazo:
-                gravar_e_confirmar_lote(consumer, conexao, lote)
+                concluir_lote()
                 lote.clear()
                 prazo = None
                 continue
@@ -64,14 +88,16 @@ def executar_consumo(
             mensagem = consumer.poll(timeout=espera)
             if mensagem is None:
                 continue
+            lido_em = datetime.now(UTC)
+            leitura_s = time.monotonic()
             if mensagem.error():
                 raise KafkaException(mensagem.error())
             evento = preparar_evento(mensagem.value())
             if not lote:
-                prazo = time.monotonic() + espera_lote_s
-            lote.append((mensagem, evento))
+                prazo = leitura_s + espera_lote_s
+            lote.append((mensagem, evento, lido_em, leitura_s))
             if len(lote) >= tamanho_lote:
-                gravar_e_confirmar_lote(consumer, conexao, lote)
+                concluir_lote()
                 lote.clear()
                 prazo = None
     finally:
@@ -87,7 +113,7 @@ def principal() -> None:
     nome_topico = configuracao["topics"][0]["name"]
     configuracao_consumer = {
         "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
-        "group.id": "campaign-metrics",
+        "group.id": GRUPO,
         "enable.auto.commit": False,
         "enable.auto.offset.store": False,
         "auto.offset.reset": "earliest",
