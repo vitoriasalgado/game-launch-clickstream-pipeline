@@ -22,11 +22,37 @@ from scripts.experimento_backlog import (
     registrar,
 )
 from scripts.experimento_escala import QUANTIDADES, contar_ociosos
+from src.consumers import consumo_em_lotes
+from src.consumers.campaign_metrics.agregacao import preparar_evento
 from src.consumers.campaign_metrics.consumir_eventos import executar_consumo
+from src.consumers.campaign_metrics.persistencia import gravar_lote
 from src.producer.gerar_eventos import carregar_perfil, criar_sessoes, executar_carga
 
 INTERVALO_S = 0.25
 SESSOES = 6000
+MODOS = ("threads", "processos")
+LOTES = (100, 500, 1000)
+_parar_processo = None
+
+
+def configurar_parada_processo(parar) -> None:
+    global _parar_processo
+    _parar_processo = parar
+
+
+def rodadas_contencao():
+    for repeticao in range(3):
+        ordem = QUANTIDADES[repeticao:] + QUANTIDADES[:repeticao]
+        for quantidade in ordem:
+            modos = (
+                MODOS
+                if (repeticao + QUANTIDADES.index(quantidade)) % 2 == 0
+                else MODOS[::-1]
+            )
+            for modo in modos:
+                yield "escala", repeticao + 1, quantidade, modo, 100
+        for lote in LOTES[repeticao:] + LOTES[:repeticao]:
+            yield "lotes", repeticao + 1, 6, "threads", lote
 
 
 class ConsumerCapacidade(ConsumerDoEnsaio):
@@ -68,11 +94,68 @@ class ConsumerCapacidade(ConsumerDoEnsaio):
         return mensagem
 
 
+class ConsumerContencao(ConsumerCapacidade):
+    def __init__(self, config, parar, inicio) -> None:
+        super().__init__(config, parar, inicio)
+        self.ultimo_sql_s = None
+        self.ultimo_commit_s = None
+        self.lotes = 0
+        self.gravados = 0
+
+    def gravar_lote(self, conexao, eventos):
+        gravados = gravar_lote(conexao, eventos)
+        self.ultimo_sql_s = time.monotonic() - self.inicio
+        self.lotes += 1
+        self.gravados += gravados
+        return gravados
+
+    def commit(self, **opcoes):
+        resultados = self.cliente.commit(**opcoes)
+        if resultados and all(p.error is None for p in resultados):
+            self.ultimo_commit_s = time.monotonic() - self.inicio
+        return resultados
+
+
+def consumir_contencao(config, dsn, topico, parar, inicio, lote):
+    with psycopg.connect(
+        dsn,
+        autocommit=True,
+        connect_timeout=5,
+        application_name=config["group.id"],
+    ) as conexao:
+        consumidor = ConsumerContencao(
+            config, _parar_processo if parar is None else parar, inicio
+        )
+        try:
+            consumo_em_lotes.executar_consumo(
+                consumidor,
+                conexao,
+                topico,
+                lote,
+                1.0,
+                grupo=config["group.id"],
+                preparar_evento=preparar_evento,
+                gravar_lote=consumidor.gravar_lote,
+                campo_instante="occurred_at",
+            )
+        except KeyboardInterrupt:
+            pass
+        return {
+            **consumidor.identidade,
+            "ultimo_sql_s": consumidor.ultimo_sql_s,
+            "ultimo_commit_s": consumidor.ultimo_commit_s,
+            "lotes": consumidor.lotes,
+            "gravados": consumidor.gravados,
+        }
+
+
 def consumir(config, dsn, topico, parar, inicio) -> None:
     with psycopg.connect(dsn, autocommit=True, connect_timeout=5) as conexao:
         consumidor = ConsumerCapacidade(config, parar, inicio)
         try:
-            executar_consumo(consumidor, conexao, topico, 100, 1.0)
+            executar_consumo(
+                consumidor, conexao, topico, 100, 1.0, grupo=config["group.id"]
+            )
         except KeyboardInterrupt:
             pass
 
@@ -142,15 +225,85 @@ def conferir_tarefas(tarefas) -> None:
             raise RuntimeError("Um consumer encerrou antes da drenagem")
 
 
-def medir(admin, config, dsn, particoes, quantidade, modo, *, perfil=None, entregues=0):
+def amostrar_postgres(banco, grupo, inicio) -> None:
+    linhas = banco.execute(
+        """
+        SELECT pid, state, wait_event_type, wait_event,
+               CASE WHEN wait_event_type = 'Lock' THEN pg_blocking_pids(pid)
+                    ELSE ARRAY[]::integer[] END
+        FROM pg_stat_activity
+        WHERE application_name = %s
+        ORDER BY pid
+        """,
+        (grupo,),
+    )
+    registrar(
+        fase="esperas_postgres",
+        grupo=grupo,
+        tempo_s=time.monotonic() - inicio,
+        sessoes=[
+            {
+                "pid": pid,
+                "estado": estado,
+                "tipo": tipo,
+                "evento": evento,
+                "bloqueadores": impedem,
+            }
+            for pid, estado, tipo, evento, impedem in linhas
+        ],
+    )
+
+
+def registrar_finais(resultados, entregues):
+    ativos = [r for r in resultados if r["gravados"]]
+    if sum(r["gravados"] for r in resultados) != entregues or any(
+        r["ultimo_sql_s"] is None
+        or r["ultimo_commit_s"] is None
+        or r["ultimo_commit_s"] < r["ultimo_sql_s"]
+        for r in ativos
+    ):
+        raise RuntimeError("Os marcos dos workers divergem do lote recuperado")
+    registrar(
+        fase="finais_workers",
+        grupo=resultados[0]["grupo"],
+        ultimo_sql_s=max(r["ultimo_sql_s"] for r in ativos),
+        ultimo_commit_s=max(r["ultimo_commit_s"] for r in ativos),
+        workers=resultados,
+    )
+
+
+def medir(
+    admin,
+    config,
+    dsn,
+    particoes,
+    quantidade,
+    modo,
+    *,
+    perfil=None,
+    entregues=0,
+    lote=None,
+    repeticao=None,
+    comparacao=None,
+):
     grupo = config["group.id"]
     topico = particoes[0].topic
     contexto = get_context("spawn")
     with ExitStack() as recursos:
+        opcoes_executor = {}
         if modo == "processos":
-            parar = recursos.enter_context(contexto.Manager()).Event()
+            if lote is None:
+                parar = recursos.enter_context(contexto.Manager()).Event()
+            else:
+                parar = contexto.Event()
+                opcoes_executor = {
+                    "initializer": configurar_parada_processo,
+                    "initargs": (parar,),
+                }
             executor = recursos.enter_context(
-                ProcessPoolExecutor(max_workers=quantidade, mp_context=contexto)
+                ProcessPoolExecutor(
+                    max_workers=quantidade, mp_context=contexto, **opcoes_executor
+                )
             )
         else:
             parar = Event()
@@ -165,9 +318,24 @@ def medir(admin, config, dsn, particoes, quantidade, modo, *, perfil=None, entre
             raise RuntimeError("Falha ao inicializar offsets no tópico isolado")
         observador.unassign()
         produtor = recursos.enter_context(ThreadPoolExecutor(max_workers=1))
+        banco = (
+            recursos.enter_context(
+                psycopg.connect(dsn, autocommit=True, connect_timeout=5)
+            )
+            if lote is not None
+            else None
+        )
 
         inicio = time.monotonic()
-        registrar(fase="inicio_rodada", grupo=grupo, modo=modo, consumers=quantidade)
+        registrar(
+            fase="inicio_rodada",
+            grupo=grupo,
+            modo=modo,
+            consumers=quantidade,
+            lote=lote,
+            repeticao=repeticao,
+            comparacao=comparacao,
+        )
         _, publicados, confirmados = amostrar(observador, particoes, "inicial", inicio)
         if publicados != entregues or confirmados:
             raise RuntimeError("O estado inicial da rodada diverge da carga prevista")
@@ -178,12 +346,13 @@ def medir(admin, config, dsn, particoes, quantidade, modo, *, perfil=None, entre
             for i in range(quantidade):
                 tarefas.append(
                     executor.submit(
-                        consumir,
+                        consumir if lote is None else consumir_contencao,
                         {**config, "client.id": f"consumer-{i + 1}"},
                         dsn,
                         topico,
-                        parar,
+                        None if opcoes_executor else parar,
                         inicio,
+                        *((lote,) if lote is not None else ()),
                     )
                 )
 
@@ -223,6 +392,8 @@ def medir(admin, config, dsn, particoes, quantidade, modo, *, perfil=None, entre
                         inicio_s=inicio_producao - inicio,
                         fim_s=fim_producao - inicio,
                     )
+                if banco is not None:
+                    amostrar_postgres(banco, grupo, inicio)
                 if (
                     confirmados == publicados == entregues
                     and entregues
@@ -243,12 +414,14 @@ def medir(admin, config, dsn, particoes, quantidade, modo, *, perfil=None, entre
                 ),
             )
             # A janela periódica ainda pode conter o último lote confirmado.
-            parar.wait(5.1)
-            conferir_tarefas(tarefas)
+            if lote is None:
+                parar.wait(5.1)
+                conferir_tarefas(tarefas)
         finally:
             parar.set()
-        for tarefa in tarefas:
-            tarefa.result(timeout=10)
+        resultados = [tarefa.result(timeout=10) for tarefa in tarefas]
+        if lote is not None:
+            registrar_finais(resultados, entregues)
     return entregues
 
 
@@ -286,13 +459,15 @@ def rodar(admin, base, dsn, particoes, grupo, quantidade, modo, **carga) -> None
 
 def principal() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cenario", choices=("campaign_trailer", "viral_peak", "escala"))
+    parser.add_argument(
+        "cenario", choices=("campaign_trailer", "viral_peak", "escala", "contencao")
+    )
     args = parser.parse_args()
     endereco = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
     dsn = os.environ["BACKLOG_POSTGRES_DSN"]
     nome = f"capacidade_{uuid4().hex[:12]}"
     particoes = [TopicPartition(nome, i, 0) for i in range(PARTICOES)]
-    escala = args.cenario == "escala"
+    escala = args.cenario in ("escala", "contencao")
     perfil = carregar_perfil("campaign_trailer" if escala else args.cenario)
     if args.cenario == "viral_peak":
         perfil["duration_seconds"] = 3
@@ -318,7 +493,27 @@ def principal() -> None:
             sessoes=SESSOES,
             intervalo_amostras_s=INTERVALO_S,
         )
-        if escala:
+        if args.cenario == "contencao":
+            entregues, _, _ = publicar(endereco, nome, perfil)
+            for indice, (comparacao, repeticao, quantidade, modo, lote) in enumerate(
+                rodadas_contencao(), 1
+            ):
+                grupo = f"{nome}_{indice}"
+                grupos.append(grupo)
+                rodar(
+                    admin,
+                    base,
+                    dsn,
+                    particoes,
+                    grupo,
+                    quantidade,
+                    modo,
+                    entregues=entregues,
+                    lote=lote,
+                    repeticao=repeticao,
+                    comparacao=comparacao,
+                )
+        elif escala:
             entregues, _, _ = publicar(endereco, nome, perfil)
             for quantidade in QUANTIDADES:
                 for modo in ("threads", "processos"):
