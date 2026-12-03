@@ -10,17 +10,22 @@ Demonstrar, em um ambiente local reproduzível, como Kafka absorve rajadas de ev
 
 O cenário pode ser executado antes ou depois do lançamento do jogo: os experimentos independem do calendário oficial e não acompanham uma campanha real. Seu valor está na reprodução dos testes e na análise das medições locais.
 
-## Arquitetura planejada
+## Arquitetura
 
-```text
-Gerador de eventos sintéticos
-          ↓
-        Kafka
-          ├── Consumer group: métricas de campanha → PostgreSQL
-          └── Consumer group: usuários ativos → PostgreSQL
-                    ↓
-     Observabilidade: lag, throughput, latência e recursos locais
+```mermaid
+flowchart LR
+    P["Gerador de eventos sintéticos"] -->|chave session_id| K["Kafka · game-clickstream-events · 6 partições"]
+    K --> C["campaign-metrics · agregados por minuto"]
+    K --> A["active-users · última atividade por sessão"]
+    C --> DB["PostgreSQL"]
+    A --> DB
+    K -.-> UI["Kafka UI · lag e offsets"]
+    P -.-> L["Logs · throughput e latência"]
+    C -.-> L
+    A -.-> L
 ```
+
+Os dois grupos leem o tópico de forma independente e confirmam seus offsets após gravar no PostgreSQL. O `docker stats` complementa a observabilidade com CPU e memória dos containers. Consulte [as decisões de arquitetura](docs/architecture.md) para detalhes.
 
 ## Cenários de carga sintéticos
 

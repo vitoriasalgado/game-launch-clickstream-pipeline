@@ -15,7 +15,7 @@ Dentro de um consumer group, cada partition é atribuída a apenas um consumer p
 
 Com seis partitions nesse tópico, no máximo seis consumers do mesmo group podem ter partitions atribuídas simultaneamente. Ao adicionar um sétimo, pelo menos um fica sem partition desse tópico; o limite de paralelismo do group não aumenta. Aumentar consumers até esse limite também não garante ganho proporcional de throughput: os experimentos devem medir o efeito da distribuição dos eventos e dos gargalos locais.
 
-PostgreSQL guarda agregados e resultados operacionais dos experimentos. Kafka UI, Prometheus, Grafana e cAdvisor serão usados para observar o estado do pipeline e dos containers.
+O PostgreSQL guarda os agregados de campanha e o estado de atividade por sessão. O Kafka UI mostra o lag e os offsets, os logs em JSON registram throughput e latência conforme o componente, e o `docker stats` mostra CPU e memória dos containers.
 
 ### Geração de carga e confirmação de entrega
 
