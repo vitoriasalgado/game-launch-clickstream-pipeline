@@ -35,7 +35,7 @@ No ensaio de backlog, o producer entregou 5.000 eventos em dez segundos. Com um 
 2. Prepare um PostgreSQL descartável e execute `python -m scripts.experimento_backlog` com as variáveis e os comandos do [roteiro de backlog](docs/experiments/experimento-backlog.md#reproduzir).
 3. Confira no JSONL que o lag começa em zero, cresce enquanto o grupo está parado e volta a zero quando o consumer retoma. A última linha confere a contagem no banco.
 
-O [relatório final](docs/relatorio-final.md) relaciona as medições às cinco perguntas do projeto. O [ensaio de escala](docs/experiments/experimento-escala.md) mostra a comparação com 3, 6 e 7 consumers. O [ensaio complementar de capacidade](docs/experiments/experimento-capacidade.md) mede rajadas com producer e consumer ativos e compara threads e processos.
+O [relatório final](docs/relatorio-final.md) relaciona as medições às cinco perguntas do projeto. O [ensaio de escala](docs/experiments/experimento-escala.md) mostra a comparação com 3, 6 e 7 consumers. O [ensaio complementar de capacidade](docs/experiments/experimento-capacidade.md) mede rajadas com producer e consumer ativos e compara threads e processos. O [ensaio de contenção](docs/experiments/experimento-contencao.md) repete a comparação, mede esperas no PostgreSQL e varia o tamanho dos lotes.
 
 ## Cenários de carga sintéticos
 

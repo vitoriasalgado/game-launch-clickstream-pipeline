@@ -67,7 +67,9 @@ def consumir(config: dict, dsn: str, parar: Event) -> None:
     with psycopg.connect(dsn, autocommit=True) as conexao:
         cliente = ConsumerDoEnsaio(Consumer(config), parar)
         try:
-            executar_consumo(cliente, conexao, TOPICO, 100, 1.0)
+            executar_consumo(
+                cliente, conexao, TOPICO, 100, 1.0, grupo=config["group.id"]
+            )
         except KeyboardInterrupt:
             pass
 

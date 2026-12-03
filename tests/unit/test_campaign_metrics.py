@@ -223,8 +223,9 @@ def test_principal_configura_conexao_e_fecha_consumer(monkeypatch, ambiente, mod
     conectar.return_value.__exit__.assert_called_once()
 
 
+@pytest.mark.parametrize("grupo", [None, "capacidade-grupo-teste"])
 def test_resumo_mede_latencia_ate_sql_sem_incluir_commit_kafka(
-    ambiente, modulo, monkeypatch, capsys
+    ambiente, modulo, monkeypatch, capsys, grupo
 ):
     consumer, conexao, gravar, relogio = ambiente
     mensagem = criar_mensagem()
@@ -266,12 +267,15 @@ def test_resumo_mede_latencia_ate_sql_sem_incluir_commit_kafka(
         return acao()
 
     consumer.poll.side_effect = consultar
+    extras = {"grupo": grupo} if grupo else {}
     with pytest.raises(KeyboardInterrupt):
-        modulo.executar_consumo(consumer, conexao, "game-clickstream-events", 1, 1.0)
+        modulo.executar_consumo(
+            consumer, conexao, "game-clickstream-events", 1, 1.0, **extras
+        )
 
     linhas = [json.loads(linha) for linha in capsys.readouterr().out.splitlines()]
     resumo = next(linha for linha in linhas if linha["metrica"] == "consumo")
-    assert resumo["grupo"] == modulo.GRUPO
+    assert resumo["grupo"] == (grupo or modulo.GRUPO)
     assert resumo["mensagens_confirmadas"] == 1
     assert resumo["idade_leitura_media_ms"] == 1000.0
     assert resumo["ate_gravacao_media_ms"] == 1250.0
@@ -283,3 +287,4 @@ def test_resumo_mede_latencia_ate_sql_sem_incluir_commit_kafka(
     assert marcos == [("atribuicao", 1.0), ("primeira_mensagem", 2.0)]
     assert resumo["etapas_ms"]["gravacao_sql"]["p95"] == 250.0
     assert resumo["etapas_ms"]["commit_kafka"]["p95"] == 750.0
+    assert all(linha["grupo"] == (grupo or modulo.GRUPO) for linha in linhas)

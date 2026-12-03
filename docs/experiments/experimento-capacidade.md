@@ -1,6 +1,6 @@
 # Capacidade local com produção simultânea e escala
 
-Em 3 de dezembro de 2026, os perfis sintéticos `campaign_trailer` e `viral_peak` formaram backlog mesmo com o consumer já ativo. O ensaio de escala comparou três, seis e sete consumers em threads e em processos Python separados, relendo uma única publicação.
+Em 3 de dezembro de 2026, os perfis sintéticos `campaign_trailer` e `viral_peak` formaram backlog mesmo com o consumer já ativo. O ensaio de escala comparou três, seis e sete consumers em threads e em processos Python separados, relendo uma única publicação. O [ensaio de contenção](experimento-contencao.md) repetiu as combinações, variou o tamanho do lote e mediu a separação entre a gravação, o commit e o lag zero.
 
 ## Configuração
 
@@ -59,9 +59,9 @@ As rodadas alternaram threads e processos para cada quantidade de membros. O run
 | 7 threads | 0,019–0,023 | 6,093 | 6,129–6,181 | 58 | 0,259 / 0,300 |
 | 7 processos | 0,447–0,491 | 6,537–6,538 | 6,568–6,632 | 65 | 0,261 / 0,355 |
 
-Os intervalos de startup mostram o mínimo e o máximo entre os workers. A primeira mensagem considera apenas membros atribuídos. A vazão sem startup usa o início da primeira leitura entre os membros até a primeira amostra de lag zero, mantendo o tempo dos commits finais e da amostragem.
+Os intervalos de startup mostram o mínimo e o máximo entre os workers. A primeira mensagem considera apenas membros atribuídos. A vazão sem startup usa o início da primeira leitura entre os membros até a primeira amostra de lag zero, mantendo o tempo dos commits finais e da amostragem. Quando o último lote parcial fecha por prazo, sua formação pode adicionar cerca de 1 s antes do SQL e do commit. Depois da confirmação final, a próxima amostra de lag pode acrescentar mais atraso à observação.
 
-| Rodada | Amostras de latência | Idade na leitura média / máx. (s) | Idade até gravar média / máx. (s) |
+| Rodada | Amostras | Idade na leitura (inclui espera entre rodadas), média / máx. (s) | Idade até gravar (inclui espera entre rodadas), média / máx. (s) |
 | --- | ---: | ---: | ---: |
 | 3 threads | 50.000 | 16,734 / 18,832 | 16,799 / 18,904 |
 | 3 processos | 50.000 | 41,171 / 43,230 | 41,233 / 43,319 |

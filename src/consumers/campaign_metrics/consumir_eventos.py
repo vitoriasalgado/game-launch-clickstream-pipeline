@@ -15,6 +15,7 @@ def executar_consumo(
     tamanho_lote: int,
     espera_lote_s: float,
     *,
+    grupo: str = GRUPO,
     produtor_dlq: Producer | None = None,
     nome_topico_dlq: str | None = None,
 ) -> None:
@@ -24,7 +25,7 @@ def executar_consumo(
         nome_topico,
         tamanho_lote,
         espera_lote_s,
-        grupo=GRUPO,
+        grupo=grupo,
         preparar_evento=preparar_evento,
         gravar_lote=gravar_lote,
         produtor_dlq=produtor_dlq,
