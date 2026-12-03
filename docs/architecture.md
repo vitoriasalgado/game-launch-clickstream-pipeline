@@ -9,7 +9,7 @@ O gerador publica eventos sintéticos no tópico `game-clickstream-events`, usan
 Dois consumer groups leem o mesmo tópico de forma independente:
 
 - `campaign-metrics`: produz agregações por página, campanha, tipo de evento e janela de tempo.
-- `active-users`: acompanha sessões ou usuários ativos em janelas recentes.
+- `active-users`: guarda a última atividade de cada sessão e permite consultar sessões ativas e usuários distintos em uma janela configurável.
 
 Dentro de um consumer group, cada partition é atribuída a apenas um consumer por vez, mas um consumer pode receber várias partitions. Por exemplo, seis partitions podem ser distribuídas entre três consumers, com duas para cada um em uma atribuição equilibrada. Outro group recebe sua própria atribuição e lê essas mesmas partitions de forma independente.
 

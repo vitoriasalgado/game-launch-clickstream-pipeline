@@ -74,4 +74,4 @@ Os resultados cobrem poucos eventos e um consumer por vez, sem demonstrar capaci
 
 Em 30/11/2026, a suíte completa com as conexões de teste configuradas terminou com **98 testes passando**: 90 unitários, sete de persistência PostgreSQL e um combinando Kafka e PostgreSQL. Essa execução levou 7,39 s, incluindo preparação e limpeza dos casos de integração. Ruff lint passou e Ruff formatação conferiu 17 arquivos Python. A revisão independente dos arquivos não apontou bloqueadores.
 
-Esses resultados são locais. O CI desta entrega ainda não foi executado no GitHub; sem as variáveis de integração, a suíte padrão pula explicitamente os oito casos que dependem dos serviços reais.
+Os 98 resultados acima são da execução local. Após a integração do [PR #7](https://github.com/vitoriasalgado/game-launch-clickstream-pipeline/pull/7), o [CI da branch principal](https://github.com/vitoriasalgado/game-launch-clickstream-pipeline/actions/runs/46651983046) passou. A suíte padrão pulava os oito casos que dependiam dos serviços reais quando as variáveis de integração não estavam configuradas.
