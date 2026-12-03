@@ -36,7 +36,7 @@ Todos os eventos são sintéticos e serializados inicialmente como JSON.
 
 ## Página do evento
 
-`page` permanece opcional para aceitar eventos antigos. Os novos eventos do gerador usam o mapeamento abaixo, centralizado em `criar_evento`:
+`page` permanece opcional para aceitar eventos antigos. Os novos eventos do gerador usam o mapeamento abaixo, centralizado em `src/common/eventos.py`:
 
 | `event_type` | `page` |
 | --- | --- |

@@ -1,4 +1,6 @@
+from collections import defaultdict
 from datetime import datetime
+from math import ceil, fsum
 
 
 def medir_latencias_ms(
@@ -30,6 +32,14 @@ class JanelaConsumo:
         self.soma_gravacao = 0.0
         self.max_leitura = 0.0
         self.max_gravacao = 0.0
+        self.duracoes_ms: dict[str, list[float]] = defaultdict(list)
+        self.rejeicoes = 0
+
+    def registrar_etapa(self, etapa: str, duracao_s: float) -> None:
+        self.duracoes_ms[etapa].append(duracao_s * 1000)
+
+    def registrar_rejeicao(self) -> None:
+        self.rejeicoes += 1
 
     def registrar(self, latencias: list[tuple[float, float] | None]) -> None:
         self.confirmadas += len(latencias)
@@ -48,7 +58,20 @@ class JanelaConsumo:
         if duracao_s < 5:
             return None
         amostras = self.confirmadas - self.futuros
+        etapas = {}
+        for nome, duracoes in self.duracoes_ms.items():
+            ordenadas = sorted(duracoes)
+            quantidade = len(ordenadas)
+            etapas[nome] = {
+                "amostras": quantidade,
+                "p50": ordenadas[ceil(0.50 * quantidade) - 1],
+                "p95": ordenadas[ceil(0.95 * quantidade) - 1],
+                "max": ordenadas[-1],
+                "total": fsum(ordenadas),
+            }
         resumo = {
+            "etapas_ms": etapas,
+            "mensagens_dlq": self.rejeicoes,
             "duracao_s": duracao_s,
             "mensagens_confirmadas": self.confirmadas,
             "mensagens_por_s": calcular_taxa(self.confirmadas, duracao_s),

@@ -21,6 +21,8 @@ def test_resumo_agrupa_amostras_e_reinicia_intervalo():
     assert janela.resumir(14.9) is None
     janela.registrar([(3000.0, 5000.0)])
     assert janela.resumir(15.25) == {
+        "etapas_ms": {},
+        "mensagens_dlq": 0,
         "duracao_s": 5.25,
         "mensagens_confirmadas": 3,
         "mensagens_por_s": 0.5714285714285714,
@@ -32,6 +34,8 @@ def test_resumo_agrupa_amostras_e_reinicia_intervalo():
         "ate_gravacao_max_ms": 5000.0,
     }
     assert janela.resumir(20.25) == {
+        "etapas_ms": {},
+        "mensagens_dlq": 0,
         "duracao_s": 5.0,
         "mensagens_confirmadas": 0,
         "mensagens_por_s": 0.0,
@@ -48,3 +52,21 @@ def test_taxa_em_mensagens_por_segundo():
     assert calcular_taxa(600, 5.0) == 120.0
     assert calcular_taxa(3, 2.0) == 1.5
     assert calcular_taxa(0, 5.0) == 0.0
+
+
+def test_resumo_etapas_mede_percentis_e_reinicia_rejeicoes():
+    janela = JanelaConsumo(10.0)
+    for duracao in range(1, 21):
+        janela.registrar_etapa("gravacao_sql", duracao / 1000)
+    janela.registrar_rejeicao()
+    resumo = janela.resumir(15.0)
+    escala = resumo["etapas_ms"]["gravacao_sql"]
+    assert escala["amostras"] == 20
+    assert escala["p50"] == 10.0
+    assert escala["p95"] == 19.0
+    assert escala["max"] == 20.0
+    assert escala["total"] == 210.0
+    assert resumo["mensagens_dlq"] == 1
+    resumo_seguinte = janela.resumir(20.0)
+    assert resumo_seguinte["etapas_ms"] == {}
+    assert resumo_seguinte["mensagens_dlq"] == 0

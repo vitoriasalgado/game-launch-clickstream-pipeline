@@ -16,3 +16,6 @@ CREATE TABLE IF NOT EXISTS sessoes_ativas (
     user_id TEXT NOT NULL,
     ultima_atividade TIMESTAMPTZ NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_sessoes_ativas_ultima_atividade
+    ON sessoes_ativas (ultima_atividade);

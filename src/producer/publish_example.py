@@ -6,24 +6,7 @@ from datetime import UTC, datetime
 import yaml
 from confluent_kafka import Producer
 
-TIPOS_EVENTOS = [
-    "game_page_view",
-    "trailer_play",
-    "wishlist_added",
-    "edition_compared",
-    "preorder_checkout_started",
-    "preorder_completed",
-]
-
-
-PAGINAS_POR_TIPO = {
-    "game_page_view": "game-detail",
-    "trailer_play": "game-detail",
-    "wishlist_added": "game-detail",
-    "edition_compared": "editions",
-    "preorder_checkout_started": "checkout",
-    "preorder_completed": "checkout",
-}
+from src.common.eventos import PAGINAS_POR_TIPO, TIPOS_EVENTOS
 
 
 def criar_evento(

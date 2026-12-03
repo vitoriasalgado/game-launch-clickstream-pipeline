@@ -15,8 +15,9 @@ from confluent_kafka import (
 )
 from confluent_kafka.admin import AdminClient
 
+from src.common.eventos import TIPOS_EVENTOS
 from src.consumers.campaign_metrics.consumir_eventos import executar_consumo
-from src.producer.publish_example import TIPOS_EVENTOS, criar_evento
+from src.producer.publish_example import criar_evento
 
 
 def test_reprocessamento_real_apos_gravar_sem_confirmar_kafka(conexao):

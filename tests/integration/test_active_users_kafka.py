@@ -15,13 +15,14 @@ from confluent_kafka import (
 )
 from confluent_kafka.admin import AdminClient
 
+from src.common.eventos import TIPOS_EVENTOS
 from src.consumers.active_users.consumir_eventos import (
     executar_consumo as consumir_atividade,
 )
 from src.consumers.campaign_metrics.consumir_eventos import (
     executar_consumo as consumir_metricas,
 )
-from src.producer.publish_example import TIPOS_EVENTOS, criar_evento
+from src.producer.publish_example import criar_evento
 
 
 def test_groups_independentes_e_releitura_de_atividade(conexao):
