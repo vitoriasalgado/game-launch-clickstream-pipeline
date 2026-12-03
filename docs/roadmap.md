@@ -207,6 +207,8 @@ Para CI, faça o commit após as verificações locais e confirme o resultado no
 
 **Dependência:** Marco 9.
 
+**Evidências:** [relatório final](relatorio-final.md), [reprodução do cenário principal](../README.md#reproduzir-o-cenário-principal), [ensaio de backlog](experiments/experimento-backlog.md) e [comparação de escala](experiments/experimento-escala.md).
+
 **Pontos de commit:**
 
 - Relatório respondendo às cinco perguntas do PRD com evidências — `docs: summarize MVP capacity planning results`.

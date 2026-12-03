@@ -27,6 +27,16 @@ flowchart LR
 
 Os dois grupos leem o tópico de forma independente e confirmam seus offsets após gravar no PostgreSQL. O `docker stats` complementa a observabilidade com CPU e memória dos containers. Consulte [as decisões de arquitetura](docs/architecture.md) para detalhes.
 
+## Reproduzir o cenário principal
+
+No ensaio de backlog, o producer entregou 5.000 eventos em dez segundos. Com um consumer, o lag zerou nas seis partições em aproximadamente 5,6 s, e o PostgreSQL registrou os 5.000 eventos.
+
+1. Inicie o Kafka, crie o tópico e instale as dependências conforme as seções abaixo.
+2. Prepare um PostgreSQL descartável e execute `python -m scripts.experimento_backlog` com as variáveis e os comandos do [roteiro de backlog](docs/experiments/experimento-backlog.md#reproduzir).
+3. Confira no JSONL que o lag começa em zero, cresce enquanto o grupo está parado e volta a zero quando o consumer retoma. A última linha confere a contagem no banco.
+
+O [relatório final](docs/relatorio-final.md) relaciona as medições às cinco perguntas do projeto. O [ensaio de escala](docs/experiments/experimento-escala.md) mostra a comparação com 3, 6 e 7 consumers.
+
 ## Cenários de carga sintéticos
 
 | Perfil | Taxa alvo |
@@ -278,16 +288,11 @@ As funções criadas no projeto devem ter nomes em português, em `snake_case` e
 
 Nomes de funções e métodos das bibliotecas, campos do contrato de evento e chaves de configuração de APIs permanecem conforme suas definições originais.
 
-## Próximas etapas
-
-1. Executar os perfis do gerador no ambiente local e registrar taxas efetivas e limitações.
-2. Medir throughput, consumer lag, latência e recursos locais.
-3. Executar e documentar experimentos de formação e recuperação de backlog.
+## Documentação do projeto
 
 Consulte [o PRD](docs/prd.md), [a arquitetura](docs/architecture.md), [o contrato de eventos](docs/event-contract.md) e [o roadmap](docs/roadmap.md).
 
-
-### Testes de integração
+## Testes de integração
 
 A execução padrão de pytest pula os testes de banco se `TEST_POSTGRES_DSN` não estiver definido. Use um PostgreSQL reservado para testes: cada caso cria e remove somente um schema exclusivo. Com a variável configurada no terminal, execute a persistência real:
 
