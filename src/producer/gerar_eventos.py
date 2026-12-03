@@ -7,7 +7,8 @@ import time
 import yaml
 from confluent_kafka import Producer
 
-from src.producer.publish_example import TIPOS_EVENTOS, criar_evento
+from src.common.eventos import TIPOS_EVENTOS
+from src.producer.publish_example import criar_evento
 
 
 def validar_perfil(perfil: dict) -> None:

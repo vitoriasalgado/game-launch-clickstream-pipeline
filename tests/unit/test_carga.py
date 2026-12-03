@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from src.common.eventos import TIPOS_EVENTOS
 from src.producer import gerar_eventos
 
 
@@ -101,7 +102,7 @@ def test_taxa_chave_e_confirmacoes(perfil, relogio):
         evento = json.loads(item["value"])
         assert item["topic"] == "topico_teste"
         assert item["key"] == evento["session_id"]
-        assert evento["event_type"] in gerar_eventos.TIPOS_EVENTOS
+        assert evento["event_type"] in TIPOS_EVENTOS
         assert evento["source"] == "synthetic-generator"
         assert any(
             sessao["session_id"] == evento["session_id"]
@@ -232,7 +233,7 @@ def test_rejeita_peso_invalido(perfil, peso):
 
 
 def test_rejeita_pesos_zerados(perfil):
-    perfil["event_type_weights"] = dict.fromkeys(gerar_eventos.TIPOS_EVENTOS, 0)
+    perfil["event_type_weights"] = dict.fromkeys(TIPOS_EVENTOS, 0)
     with pytest.raises(ValueError):
         gerar_eventos.validar_perfil(perfil)
 

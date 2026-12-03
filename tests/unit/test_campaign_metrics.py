@@ -1,10 +1,12 @@
 import importlib
 import json
+from datetime import UTC, datetime
 from unittest.mock import ANY, MagicMock, Mock, call
 
 import pytest
 from confluent_kafka import KafkaError, KafkaException
 
+from src.consumers import consumo_em_lotes
 from src.producer.publish_example import criar_evento
 
 
@@ -31,7 +33,7 @@ def ambiente(monkeypatch, modulo):
     gravar = Mock(return_value=1)
     relogio = {"agora": 0.0}
     monkeypatch.setattr(modulo, "gravar_lote", gravar)
-    monkeypatch.setattr(modulo.time, "monotonic", lambda: relogio["agora"])
+    monkeypatch.setattr(consumo_em_lotes.time, "monotonic", lambda: relogio["agora"])
     return consumer, conexao, gravar, relogio
 
 
@@ -76,12 +78,25 @@ def test_fecha_lote_por_tempo_sem_nova_mensagem(ambiente, modulo):
     consumer.commit.assert_called_once()
 
 
-def test_falha_sql_nao_confirma_offset(ambiente, modulo):
+@pytest.mark.parametrize(
+    "erro", [RuntimeError("Falha SQL"), ValueError("Conflito de identidade")]
+)
+def test_falha_sql_nao_confirma_offset_nem_publica_na_dlq(ambiente, modulo, erro):
     consumer, conexao, gravar, _ = ambiente
     consumer.poll.side_effect = [criar_mensagem(), KeyboardInterrupt()]
-    gravar.side_effect = RuntimeError("Falha SQL")
-    with pytest.raises(RuntimeError, match="Falha SQL"):
-        modulo.executar_consumo(consumer, conexao, "game-clickstream-events", 1, 1.0)
+    gravar.side_effect = erro
+    produtor = Mock()
+    with pytest.raises(type(erro), match=str(erro)):
+        modulo.executar_consumo(
+            consumer,
+            conexao,
+            "game-clickstream-events",
+            1,
+            1.0,
+            produtor_dlq=produtor,
+            nome_topico_dlq="destino",
+        )
+    produtor.produce.assert_not_called()
     consumer.commit.assert_not_called()
     consumer.close.assert_called_once()
 
@@ -101,17 +116,25 @@ def test_falha_commit_kafka_interrompe_apos_sql(ambiente, retorna_erro, modulo):
     consumer.close.assert_called_once()
 
 
-@pytest.mark.parametrize("erro_kafka", [False, True])
-def test_mensagem_invalida_nao_avanca_offset(ambiente, erro_kafka, modulo):
+def test_falha_kafka_na_leitura_nao_confirma_offset_nem_publica_na_dlq(
+    ambiente, modulo
+):
     consumer, conexao, gravar, _ = ambiente
     mensagem = criar_mensagem()
-    if erro_kafka:
-        mensagem.error.return_value = KafkaError(KafkaError._BAD_MSG, "Falha simulada")
-    else:
-        mensagem.value.return_value = b"json invalido"
+    mensagem.error.return_value = KafkaError(KafkaError._BAD_MSG, "Falha simulada")
     consumer.poll.side_effect = [mensagem, KeyboardInterrupt()]
-    with pytest.raises((ValueError, KafkaException)):
-        modulo.executar_consumo(consumer, conexao, "game-clickstream-events", 1, 1.0)
+    produtor = Mock()
+    with pytest.raises(KafkaException):
+        modulo.executar_consumo(
+            consumer,
+            conexao,
+            "game-clickstream-events",
+            1,
+            1.0,
+            produtor_dlq=produtor,
+            nome_topico_dlq="destino",
+        )
+    produtor.produce.assert_not_called()
     gravar.assert_not_called()
     consumer.commit.assert_not_called()
     consumer.close.assert_called_once()
@@ -173,8 +196,10 @@ def test_principal_configura_conexao_e_fecha_consumer(monkeypatch, ambiente, mod
     fabrica = Mock(return_value=consumer)
     conectar = MagicMock()
     conectar.return_value.__enter__.return_value = conexao
-    monkeypatch.setattr(modulo, "Consumer", fabrica)
-    monkeypatch.setattr(modulo.psycopg, "connect", conectar)
+    monkeypatch.setattr(consumo_em_lotes, "Consumer", fabrica)
+    fabrica_dlq = Mock()
+    monkeypatch.setattr(consumo_em_lotes, "Producer", fabrica_dlq)
+    monkeypatch.setattr(consumo_em_lotes.psycopg, "connect", conectar)
     modulo.principal()
     configuracao = fabrica.call_args.args[0]
     assert (
@@ -186,6 +211,75 @@ def test_principal_configura_conexao_e_fecha_consumer(monkeypatch, ambiente, mod
     )
     assert configuracao["enable.auto.commit"] is False
     assert configuracao["enable.auto.offset.store"] is False
+    fabrica_dlq.assert_called_once_with(
+        {
+            "bootstrap.servers": configuracao["bootstrap.servers"],
+            "enable.idempotence": True,
+            "allow.auto.create.topics": False,
+        }
+    )
     assert conectar.call_args.kwargs["autocommit"] is True
     consumer.close.assert_called_once()
     conectar.return_value.__exit__.assert_called_once()
+
+
+def test_resumo_mede_latencia_ate_sql_sem_incluir_commit_kafka(
+    ambiente, modulo, monkeypatch, capsys
+):
+    consumer, conexao, gravar, relogio = ambiente
+    mensagem = criar_mensagem()
+    evento = criar_evento()
+    evento["occurred_at"] = "2026-12-03T12:00:00Z"
+    mensagem.value.return_value = json.dumps(evento).encode()
+    leitura = datetime(2026, 12, 3, 12, 0, 1, tzinfo=UTC)
+    monkeypatch.setattr(
+        consumo_em_lotes, "datetime", Mock(now=Mock(return_value=leitura))
+    )
+
+    def atribuir(_topicos, *, on_assign, **_kwargs):
+        relogio["agora"] = 1.0
+        on_assign(consumer, [object()])
+
+    def devolver_mensagem():
+        relogio["agora"] = 2.0
+        return mensagem
+
+    def gravar_sql(*_args):
+        relogio["agora"] = 2.25
+
+    def confirmar_kafka(**_kwargs):
+        relogio["agora"] = 3.0
+        return []
+
+    def chegar_ao_fim_do_intervalo():
+        relogio["agora"] = 5.0
+
+    consumer.subscribe.side_effect = atribuir
+    gravar.side_effect = gravar_sql
+    consumer.commit.side_effect = confirmar_kafka
+    leituras = iter([devolver_mensagem, chegar_ao_fim_do_intervalo])
+
+    def consultar(timeout):
+        acao = next(leituras, None)
+        if acao is None:
+            raise KeyboardInterrupt
+        return acao()
+
+    consumer.poll.side_effect = consultar
+    with pytest.raises(KeyboardInterrupt):
+        modulo.executar_consumo(consumer, conexao, "game-clickstream-events", 1, 1.0)
+
+    linhas = [json.loads(linha) for linha in capsys.readouterr().out.splitlines()]
+    resumo = next(linha for linha in linhas if linha["metrica"] == "consumo")
+    assert resumo["grupo"] == modulo.GRUPO
+    assert resumo["mensagens_confirmadas"] == 1
+    assert resumo["idade_leitura_media_ms"] == 1000.0
+    assert resumo["ate_gravacao_media_ms"] == 1250.0
+    marcos = [
+        (linha["marco"], linha["tempo_s"])
+        for linha in linhas
+        if linha["metrica"] == "consumo_inicio"
+    ]
+    assert marcos == [("atribuicao", 1.0), ("primeira_mensagem", 2.0)]
+    assert resumo["etapas_ms"]["gravacao_sql"]["p95"] == 250.0
+    assert resumo["etapas_ms"]["commit_kafka"]["p95"] == 750.0

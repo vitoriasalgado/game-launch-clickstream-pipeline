@@ -3,4 +3,10 @@ topics:
     partitions: 6
     replication_factor: 1
     retention_ms: 86400000
+    dead_letter_topic: game-clickstream-events-dlq
     description: Eventos sintéticos de clickstream, particionados por session_id.
+  - name: game-clickstream-events-dlq
+    partitions: 6
+    replication_factor: 1
+    retention_ms: 86400000
+    description: Mensagens inválidas rejeitadas pelos consumidores persistentes.

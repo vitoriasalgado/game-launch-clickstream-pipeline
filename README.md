@@ -35,7 +35,7 @@ No ensaio de backlog, o producer entregou 5.000 eventos em dez segundos. Com um 
 2. Prepare um PostgreSQL descartável e execute `python -m scripts.experimento_backlog` com as variáveis e os comandos do [roteiro de backlog](docs/experiments/experimento-backlog.md#reproduzir).
 3. Confira no JSONL que o lag começa em zero, cresce enquanto o grupo está parado e volta a zero quando o consumer retoma. A última linha confere a contagem no banco.
 
-O [relatório final](docs/relatorio-final.md) relaciona as medições às cinco perguntas do projeto. O [ensaio de escala](docs/experiments/experimento-escala.md) mostra a comparação com 3, 6 e 7 consumers.
+O [relatório final](docs/relatorio-final.md) relaciona as medições às cinco perguntas do projeto. O [ensaio de escala](docs/experiments/experimento-escala.md) mostra a comparação com 3, 6 e 7 consumers. O [ensaio complementar de capacidade](docs/experiments/experimento-capacidade.md) mede rajadas com producer e consumer ativos e compara threads e processos.
 
 ## Cenários de carga sintéticos
 
@@ -63,7 +63,7 @@ Para parar os serviços sem remover os volumes de dados:
 docker compose down
 ```
 
-## Criar o tópico Kafka
+## Criar os tópicos Kafka
 
 Com o Kafka iniciado conforme a seção anterior, execute os comandos abaixo na raiz do repositório. O script usa caminhos relativos a essa pasta.
 
@@ -94,12 +94,7 @@ No mesmo terminal, execute o script de administração:
 python src/admin/create_topic.py
 ```
 
-O script consulta o Kafka e lê o primeiro tópico definido em `config/topics.yaml`. Na configuração padrão, ele cria `game-clickstream-events` com seis partitions, fator de replicação 1 e retenção de 86.400.000 milissegundos (um dia).
-
-- Se o tópico não existir, o script solicita a criação e aguarda a confirmação do Kafka antes de mostrar `Tópico criado com sucesso.`
-- Se o tópico já existir, mostra `O tópico já existe.`
-
-O script não atualiza nem compara as configurações de um tópico existente. Portanto, mudar partitions ou retenção no YAML e executar novamente não aplica essas mudanças ao Kafka. Confira as configurações no Kafka UI em <http://localhost:8081>.
+O script garante que os tópicos de `config/topics.yaml` existam e aguarda a confirmação do Kafka ao criar cada um. A configuração padrão tem o tópico `game-clickstream-events` e o tópico de mensagens rejeitadas `game-clickstream-events-dlq`, ambos com seis partições, replicação 1 e retenção de um dia. Para instalações existentes, execute o comando novamente para provisionar a DLQ. Configurações dos tópicos já criados podem ser conferidas no Kafka UI em <http://localhost:8081>.
 
 ## Publicar um evento de exemplo
 
@@ -112,10 +107,10 @@ export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 Execute o programa de publicação:
 
 ```bash
-python src/producer/publish_example.py
+python -m src.producer.publish_example
 ```
 
-Cada execução gera um evento sintético `game_page_view` com novo UUID e horário UTC, converte os dados para JSON e publica uma mensagem no primeiro tópico de `config/topics.yaml`. A chave Kafka recebe o mesmo valor do campo `session_id`: `session_exemplo_01` neste exemplo. O campo `page` segue o mapeamento fixo por tipo de evento definido em `criar_evento`, compartilhado com o gerador de carga. O contrato e o mapeamento estão em [docs/event-contract.md](docs/event-contract.md).
+Cada execução gera um evento sintético `game_page_view` com novo UUID e horário UTC, converte os dados para JSON e publica uma mensagem no primeiro tópico de `config/topics.yaml`. A chave Kafka recebe o mesmo valor do campo `session_id`: `session_exemplo_01` neste exemplo. O campo `page` segue o mapeamento por tipo de evento de `src/common/eventos.py`. O contrato e o mapeamento estão em [docs/event-contract.md](docs/event-contract.md).
 
 O programa mostra `Evento entregue ao Kafka.` quando o callback recebe a confirmação de sucesso. Depois, exibe a quantidade de mensagens ainda pendentes ao terminar a espera de até dez segundos. O valor `0` significa que não restaram mensagens pendentes; sozinho, ele não confirma sucesso, pois uma falha de entrega também pode concluir a operação. Confira a resposta do callback.
 
@@ -211,28 +206,13 @@ Instale as dependências desta versão no ambiente virtual, incluindo Psycopg:
 
 No terminal que executará os comandos Python, defina `KAFKA_BOOTSTRAP_SERVERS`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` com os valores do seu ambiente. `.env.example` documenta as chaves e contém somente exemplos. Os programas Python não carregam `.env` automaticamente. Não publique os valores da senha.
 
-Aplique o esquema antes de iniciar os consumers. O comando abaixo lê o SQL versionado e executa sua criação em uma transação, sem remover tabelas ou dados. Ele não migra definições de tabelas já existentes:
+Aplique o SQL versionado em uma transação antes de iniciar os consumers. O comando pode ser repetido para criar tabelas ou índices faltantes.
 
 ```bash
-.venv/bin/python - <<'PY'
-import os
-from pathlib import Path
-
-import psycopg
-
-with psycopg.connect(
-    host=os.environ["POSTGRES_HOST"],
-    port=int(os.environ["POSTGRES_PORT"]),
-    dbname=os.environ["POSTGRES_DB"],
-    user=os.environ["POSTGRES_USER"],
-    password=os.environ["POSTGRES_PASSWORD"],
-) as conexao:
-    conexao.execute(Path("sql/init/001_schema.sql").read_text())
-print("Esquema do pipeline conferido.")
-PY
+.venv/bin/python -m src.admin.aplicar_schema
 ```
 
-O arquivo SQL não é executado automaticamente pelo Compose. Volumes existentes não precisam ser recriados. Com Kafka, tópico e tabelas disponíveis, inicie o consumer:
+Com Kafka, tópico e tabelas disponíveis, inicie o consumer:
 
 ```bash
 .venv/bin/python -m src.consumers.campaign_metrics.consumir_eventos
@@ -240,7 +220,7 @@ O arquivo SQL não é executado automaticamente pelo Compose. Volumes existentes
 
 `CAMPAIGN_METRICS_BATCH_SIZE` e `CAMPAIGN_METRICS_BATCH_SECONDS` têm defaults 100 e 1. São limites de formação do lote, não garantias de throughput ou latência. Ctrl+C fecha o consumer; o lote ainda não gravado fica disponível para releitura.
 
-Uma repetição de `event_id` não incrementa novamente o agregado. Eventos antigos sem `page` entram em `pagina_nao_informada`. Erros de contrato ou persistência interrompem o processo sem avançar sobre o evento problemático. As consultas de conferência estão em `sql/consultar_metricas.sql`, e os testes e resultados em [Validação de campaign-metrics](docs/experiments/validacao-campaign-metrics.md).
+Uma repetição de `event_id` não incrementa novamente o agregado. Eventos antigos sem `page` entram em `pagina_nao_informada`. Em execução pelos comandos da aplicação, mensagens inválidas no contrato são publicadas na DLQ. O consumer grava o lote válido pendente antes e só confirma o offset da rejeição depois da entrega à DLQ. Falhas de persistência ou de entrega interrompem o processo. O log indica grupo, tópico, partição, offset e razão da rejeição, sem mostrar os bytes originais. As consultas de conferência estão em `sql/consultar_metricas.sql`, e os testes e resultados em [Validação de campaign-metrics](docs/experiments/validacao-campaign-metrics.md).
 
 ## Consultar sessões e usuários ativos
 
@@ -256,13 +236,15 @@ Em outro terminal, com as variáveis de conexão do PostgreSQL, consulte as sess
 .venv/bin/python -m src.consumers.active_users.consultar_atividade
 ```
 
-A consulta usa a última atividade registrada por sessão no horário do evento. Duas sessões recentes do mesmo usuário contam como duas sessões e um usuário. Os resultados dependem dos eventos já consumidos. Veja o procedimento e os resultados em [Validação de active-users](docs/experiments/validacao-active-users.md).
+A consulta usa a última atividade registrada por sessão no horário do evento. Duas sessões recentes do mesmo usuário contam como duas sessões e um usuário. Os resultados dependem dos eventos já consumidos. O índice em `ultima_atividade` permite buscar a faixa da janela. Para acompanhar crescimento, execute `sql/inspecionar_crescimento.sql` na conexão PostgreSQL do projeto. A consulta mostra tamanho total e uma estimativa das linhas. O schema preserva as sessões antigas e o histórico de deduplicação. Veja o procedimento e os resultados em [Validação de active-users](docs/experiments/validacao-active-users.md).
 
 ## Acompanhar o pipeline durante uma carga
 
 Com Kafka, PostgreSQL e os dois consumers em execução, rode o gerador conforme a seção de perfis de carga. O resumo do producer mostra a taxa alvo e a taxa de entrega confirmada ao Kafka, em eventos/s.
 
 Cada processo de consumo emite um resumo JSON aproximadamente a cada cinco segundos. `mensagens_por_s` usa a quantidade de mensagens de lotes cujos offsets foram confirmados por completo, dividida pela duração efetiva do intervalo. O resumo inclui a média e o máximo, em milissegundos, da idade do evento na leitura e do tempo entre sua criação e a confirmação da gravação no PostgreSQL. Sem amostras válidas, os campos de latência retornam `null`. Eventos com `occurred_at` posterior ao horário de leitura são contados em `horarios_futuros`. Aguarde a próxima emissão após a carga para capturar o último intervalo completo.
+
+Os marcos `atribuicao` e `primeira_mensagem` são emitidos como `consumo_inicio`. O resumo periódico inclui `etapas_ms` com amostras, p50, p95, máximo e total do preparo, da formação do lote, da gravação SQL e do commit Kafka. `mensagens_dlq` conta rejeições com entrega confirmada e offset original confirmado.
 
 Abra o Kafka UI em `localhost:8081` e selecione **Consumers**. Abra `campaign-metrics` e `active-users` para acompanhar o lag e os offsets por partição. Durante a carga, execute `docker stats` em outro terminal para observar CPU e memória dos containers. Ctrl+C fecha a visualização.
 
@@ -273,8 +255,8 @@ O [registro do Marco 7](docs/experiments/validacao-observabilidade.md) descreve 
 Com o ambiente virtual ativo, os comandos abaixo verificam problemas no código, conferem a formatação e executam os testes, respectivamente:
 
 ```bash
-python -m ruff check src tests
-python -m ruff format --check src tests
+python -m ruff check src tests scripts
+python -m ruff format --check src tests scripts
 python -m pytest tests -v
 ```
 
@@ -306,4 +288,4 @@ A validação conjunta também exige `TEST_KAFKA_BOOTSTRAP_SERVERS`. Ela publica
 .venv/bin/python -m pytest tests/integration/test_campaign_metrics_kafka.py -v -s
 ```
 
-O workflow existente executa a suíte padrão; sem essas variáveis e serviços, os testes de integração ficam explicitamente pulados. A execução local de integração não comprova sua execução no CI.
+O workflow tem jobs separados para lint e testes unitários, e para integração. O job de integração sobe Kafka e PostgreSQL descartáveis com Docker Compose, espera os serviços responderem e cria os tópicos de teste.
