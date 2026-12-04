@@ -132,7 +132,7 @@ def executar_carga(
                     )
                 except BufferError:
                     contagem["esperas_fila_cheia"] += 1
-                    # Processa confirmações e espera espaço sem ultrapassar a janela.
+
                     produtor.poll(min(0.01, max(0, fim - time.monotonic())))
                 else:
                     contagem["enfileirados"] += 1
@@ -140,7 +140,7 @@ def executar_carga(
             produtor.poll(0)
     finally:
         tempo_geracao = time.monotonic() - inicio
-        # Uma única drenagem final, sem bloquear a cada mensagem publicada.
+
         pendentes = produtor.flush(perfil["flush_timeout_seconds"])
 
     tempo_total = time.monotonic() - inicio

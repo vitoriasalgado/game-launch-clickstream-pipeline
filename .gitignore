@@ -1,5 +1,6 @@
 .env
 AGENTS.md
+/docs/post.md
 .venv/
 __pycache__/
 *.py[cod]
