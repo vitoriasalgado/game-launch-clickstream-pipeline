@@ -37,15 +37,11 @@ Cada célula mostra mediana [mínimo–máximo] de três rodadas. Tempo em segun
 
 O último commit retornou 1,0 [0,6–2,6] ms após a última transação SQL. A diferença assinada entre a primeira observação de lag zero e o último commit foi 131,9 [26,8–268,6] ms. As duas distribuições resumem as 27 rodadas. Todas chegaram a lag zero e reconciliaram 50.000 eventos e IDs únicos no banco.
 
-De três a seis membros, a vazão mediana depois da primeira mensagem aumentou 59,2% nas threads e 27,4% nos processos. Com sete membros, um ficou sem partição nas seis rodadas. A mediana mudou pouco nas threads e piorou nos processos. Com seis membros, os processos chegaram ao último commit mais cedo na mediana, com sobreposição das faixas dos dois modos. A dispersão, o startup e os recursos compartilhados limitam a comparação. O ensaio não isolou o custo do GIL.
+De três para seis membros, a vazão mediana depois da primeira mensagem aumentou 59,2% com threads e 27,4% com processos. A [análise de sensibilidade do lote parcial](#efeito-do-lote-parcial-na-vazão) mostra como o prazo de fechamento pode afetar essa comparação. Com três repetições por condição, as medianas favoreceram processos com três consumers (5.303 contra 3.711 eventos/s) e seis (6.758 contra 5.907 eventos/s). Com sete, favoreceram threads (5.914 contra 4.885 eventos/s), e um membro ficou sem partição em ambos os modos. As faixas se sobrepuseram nas três comparações entre threads e processos. O ensaio não isolou o efeito do GIL sobre a vazão.
 
-Com seis threads, o tamanho 500 teve a menor mediana até o último commit, seguido de 100 e 1.000. As três faixas se sobrepõem. A redução de transações de 503 para 102 ou 53 conviveu com gravações individuais mais longas nas janelas medidas. O caminho SQL ainda deduplica cada evento e atualiza as agregações. A série não sustenta mudar o padrão do lote com base no tempo de recuperação.
+Com seis threads e o mesmo backlog de 50.000 eventos, os limites de 100, 500 e 1.000 eventos por lote resultaram em 503, 102 e 53 transações SQL. Cada limite foi testado em três rodadas. As medianas do tempo médio de SQL por lote foram 92,1, 443,4 e 886,1 ms. Considerando a quantidade média de eventos por transação, o custo estimado ficou em cerca de **0,9 ms por evento** nos três casos. Essa estimativa considera os lotes parciais e usa os tempos de SQL das janelas emitidas, que cobriram parte do backlog.
 
-### Efeito do lote parcial na vazão
-
-Com seis workers, cada um recebeu uma partição. Em todas as rodadas, os totais de 503, 102 e 53 transações coincidiram com o mínimo calculado a partir dos volumes por partição e dos limites de lote. Como nenhum desses volumes é múltiplo dos limites testados, houve pelo menos um lote parcial por worker. Quando o último lote parcial fecha pelo prazo, sua formação pode acrescentar até cerca de 1 s à janela de vazão, aproximadamente 11–12% de uma drenagem de 8,5 a 9,3 s. A coleta não registrou quais lotes fecharam pelo prazo nem quanto dessa espera entrou em cada rodada.
-
-**Análise de sensibilidade.** Se descontarmos 1 s da duração implícita nas vazões medianas de três e seis threads, elas passam de 3.711 para cerca de 4.009 eventos/s e de 5.907 para cerca de 6.698 eventos/s. Nesse cenário, o ganho seria de cerca de 67%, ante os 59,2% observados. A conta mostra como uma espera fixa afetaria mais a configuração rápida. O ensaio não mediu essa espera separadamente nas duas configurações.
+`gravar_lote` executa em série uma instrução de deduplicação por evento e, em seguida, um `UPSERT` por chave agregada. Aumentar o lote reduz o número de transações e preserva esse trabalho por evento. As vazões medianas foram **5.430, 5.611 e 5.376 eventos/s**, com faixas sobrepostas. Os resultados não justificam mudar o lote padrão.
 
 ## Esperas no PostgreSQL
 
@@ -68,9 +64,9 @@ O runner identificou as conexões de cada rodada por `application_name`. Consult
 | 500 | 100 | 600 | 3 | 3 | 4 | 3,0% |
 | 1000 | 104 | 624 | 1 | 1 | 3 | 1,0% |
 
-O intervalo mediano entre consultas ao PostgreSQL foi 0,259 s considerando as medianas das rodadas. No total, houve 1.030 consultas e 5.553 observações de sessões. Locks apareceram em 18 consultas, com PID bloqueador em 16.
+O intervalo mediano entre consultas ao PostgreSQL foi 0,259 s considerando as medianas das rodadas. No total, houve 1.030 consultas e 5.553 observações de sessões. Pelo menos uma sessão apareceu em `Lock` em 18 consultas (1,7%), com PID bloqueador em 16. A proporção indica a frequência com que a coleta observou locks. A duração total dessas esperas ficou sem medição.
 
-Das 22 observações individuais em `Lock`, 21 foram `transactionid` e uma foi `tuple`. Por exemplo, 10,707 s após acionar seis processos na primeira repetição, o PID PostgreSQL 128 aguardava `transactionid` com o PID 126 como bloqueador, enquanto 126 aparecia em `IO/WalSync`. As observações mostram contenção entre sessões nesse ambiente. A consulta não identifica a relação, a chave de agregação ou o tempo total de bloqueio.
+Das 22 observações individuais em `Lock`, 21 foram `transactionid` e uma foi `tuple`. Por exemplo, 10,707 s após acionar seis processos na primeira repetição, o PID PostgreSQL 128 aguardava `transactionid` com o PID 126 como bloqueador, enquanto 126 aparecia em `IO/WalSync`. A consulta não identificou a linha ou a chave envolvida, e o ensaio não estabeleceu que chaves quentes em `metricas_campanha` limitaram a escala.
 
 ### Transações e latência amostrada
 
@@ -90,6 +86,20 @@ O total de transações veio do wrapper de gravação. Já as médias de duraç�
 | 100 | 503 [503–503] | 92,10 [88,67–116,45] | 6,18 [2,41–14,22] | 49.866 [44.900–50.000] |
 | 500 | 102 [102–102] | 443,43 [396,20–485,76] | 44,42 [19,95–67,85] | 48.276 [40.617–50.000] |
 | 1000 | 53 [53–53] | 886,05 [814,81–1.040,24] | 39,05 [21,09–136,04] | 47.776 [30.000–50.000] |
+
+Com lotes de até 100 eventos, passar de três para seis workers elevou a mediana do tempo médio de SQL por lote de 70,0 para 82,8 ms com threads (18%) e de 47,0 para 73,7 ms com processos (57%). Com threads, o máximo observado com três workers (81,0 ms) ficou pouco abaixo do mínimo com seis (81,7 ms). Com processos, as faixas se sobrepuseram. A medição cobre toda a etapa SQL, sem isolar a contribuição de locks, I/O ou outros custos.
+
+## Commit Kafka
+
+Nas 27 rodadas, a mediana do intervalo entre o retorno do último SQL e o retorno do último commit Kafka do grupo foi de aproximadamente 1 ms. Essa medida descreve o fim da drenagem. No [ensaio de capacidade](experimento-capacidade.md#tempo-por-etapa), os p95 por janela do commit Kafka por lote variaram de 0,63 a 5,38 ms entre os cenários. Nas rajadas com produção e consumo simultâneos, ficaram entre 1,29 e 1,79 ms para o commit Kafka e entre 48,31 e 114,03 ms para o SQL. A persistência teve o maior custo medido por lote nessas rajadas. O tempo de sincronização do WAL do PostgreSQL ficou sem medição separada.
+
+## Limitações
+
+### Efeito do lote parcial na vazão
+
+Com seis workers, cada um recebeu uma partição. Em todas as rodadas, os totais de 503, 102 e 53 transações coincidiram com o mínimo calculado a partir dos volumes por partição e dos limites de lote. Como nenhum desses volumes é múltiplo dos limites testados, houve pelo menos um lote parcial por worker. Quando o último lote parcial fecha pelo prazo, sua formação pode acrescentar até cerca de 1 s à janela de vazão, aproximadamente 11–12% de uma drenagem de 8,5 a 9,3 s. A coleta não registrou quais lotes fecharam pelo prazo nem quanto dessa espera entrou em cada rodada.
+
+**Análise de sensibilidade.** Se descontarmos 1 s da duração implícita nas vazões medianas de três e seis threads, elas passam de 3.711 para cerca de 4.009 eventos/s e de 5.907 para cerca de 6.698 eventos/s. Nesse cenário, o ganho seria de cerca de 67%, ante os 59,2% observados. A conta mostra como uma espera fixa afetaria mais a configuração rápida. O ensaio não mediu essa espera separadamente nas duas configurações.
 
 ## Recursos e reprodução
 
