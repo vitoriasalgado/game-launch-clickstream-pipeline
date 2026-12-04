@@ -41,6 +41,12 @@ De três a seis membros, a vazão mediana depois da primeira mensagem aumentou 5
 
 Com seis threads, o tamanho 500 teve a menor mediana até o último commit, seguido de 100 e 1.000. As três faixas se sobrepõem. A redução de transações de 503 para 102 ou 53 conviveu com gravações individuais mais longas nas janelas medidas. O caminho SQL ainda deduplica cada evento e atualiza as agregações. A série não sustenta mudar o padrão do lote com base no tempo de recuperação.
 
+### Efeito do lote parcial na vazão
+
+Com seis workers, cada um recebeu uma partição. Em todas as rodadas, os totais de 503, 102 e 53 transações coincidiram com o mínimo calculado a partir dos volumes por partição e dos limites de lote. Como nenhum desses volumes é múltiplo dos limites testados, houve pelo menos um lote parcial por worker. Quando o último lote parcial fecha pelo prazo, sua formação pode acrescentar até cerca de 1 s à janela de vazão, aproximadamente 11–12% de uma drenagem de 8,5 a 9,3 s. A coleta não registrou quais lotes fecharam pelo prazo nem quanto dessa espera entrou em cada rodada.
+
+**Análise de sensibilidade.** Se descontarmos 1 s da duração implícita nas vazões medianas de três e seis threads, elas passam de 3.711 para cerca de 4.009 eventos/s e de 5.907 para cerca de 6.698 eventos/s. Nesse cenário, o ganho seria de cerca de 67%, ante os 59,2% observados. A conta mostra como uma espera fixa afetaria mais a configuração rápida. O ensaio não mediu essa espera separadamente nas duas configurações.
+
 ## Esperas no PostgreSQL
 
 O runner identificou as conexões de cada rodada por `application_name`. Consultou `pg_stat_activity` em uma conexão de observação fora do grupo, registrando estado, `wait_event_type` e `wait_event` por sessão. Para as sessões observadas em `Lock`, chamou `pg_blocking_pids(pid)`. A tabela soma as três rodadas por condição e considera as consultas entre a primeira mensagem do grupo e a última transação SQL.
